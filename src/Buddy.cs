@@ -43,7 +43,7 @@ namespace ClaudeBuddy
         readonly Voice voice;
         readonly Agent agent;
         readonly WakeWord wake;
-        double hoverSince, lastOver;
+        readonly DispatcherTimer leaving = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
         bool panelMuted; // Set after the panel has done its job, until the cursor leaves the robot.
 
         List<Session> sessions = new List<Session>();
@@ -108,6 +108,16 @@ namespace ClaudeBuddy
             panel.PromptSent += SendPrompt;
             panel.Dismissed += delegate { agent.Answer(false); HidePanel(); };
             panel.SizeChanged += delegate { PlacePanel(); };
+            panel.IsVisibleChanged += delegate { leaving.IsEnabled = panel.IsVisible; };
+            leaving.Tick += delegate { FollowHover(); };
+            MouseEnter += delegate { FollowHover(); };
+            // The first showing of a window is slow, so get it over with out of sight.
+            ContentRendered += delegate
+            {
+                panel.Left = panel.Top = -20000;
+                panel.Show();
+                panel.Hide();
+            };
 
             scale = (int)Number("size", 2);
             ApplySize();
@@ -225,33 +235,27 @@ namespace ClaudeBuddy
             if (held || Visibility != Visibility.Visible || ContextMenu.IsOpen)
             {
                 if (panel.IsVisible && !panel.Busy) panel.Hide();
-                hoverSince = Now;
                 return;
             }
             Point c = source.CompositionTarget.TransformFromDevice.Transform(new Point(p.X, p.Y));
-            bool onRobot = new Rect(Left + Width * 0.12, Top + Height * 0.1, Width * 0.72, Height * 0.88).Contains(c);
-            if (!onRobot)
-            {
-                hoverSince = Now;
-                panelMuted = false;
-            }
+            var body = new Rect(Left + Width * 0.12, Top + Height * 0.1, Width * 0.72, Height * 0.88);
+            bool onRobot = body.Contains(c);
+            if (!onRobot) panelMuted = false;
             if (panel.IsVisible)
             {
+                // Stretched to the robot's edge, so crossing the gap between them doesn't count as leaving.
                 var area = new Rect(panel.Left, panel.Top, panel.ActualWidth, panel.ActualHeight);
-                area.Inflate(14, 14); // Bridges the gap between the robot and the box.
-                if (onRobot || area.Contains(c) || panel.Busy) lastOver = lastActive = Now;
-                else if (Now - lastOver > 0.6) panel.Hide();
+                area.Union(new Point(Left + Width / 2, panel.Top < Top ? body.Top : body.Bottom));
+                if (onRobot || area.Contains(c) || panel.Busy) lastActive = Now;
+                else panel.Hide();
             }
-            else if (onRobot && !panelMuted && !pressed && Now - hoverSince > 0.35)
-            {
-                ShowPanel();
-            }
+            else if (onRobot && !panelMuted && !pressed) ShowPanel();
         }
 
         void ShowPanel()
         {
             bubble.IsOpen = false;
-            lastOver = Now;
+            panel.UpdateLayout();
             PlacePanel();
             panel.Show();
             PlacePanel();
@@ -282,7 +286,7 @@ namespace ClaudeBuddy
 
         void OnTaskDone(string text)
         {
-            lastOver = Now;
+            FollowHover(); // Closes a box nobody is pointing at, so the answer shows in a bubble instead.
             doneUntil = Now + 4;
             Say(Cut(text, 240), 10);
         }
@@ -291,6 +295,7 @@ namespace ClaudeBuddy
         void OnWaking()
         {
             lastActive = Now;
+            agent.Warm();
             if (!voice.Recording) Say("Listening…", LongestCommand);
         }
 

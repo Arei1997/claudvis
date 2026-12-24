@@ -36,8 +36,11 @@ namespace ClaudeBuddy
         public event Action MuteToggled;
         public event Action Dismissed;
 
-        // True while hiding the box would interrupt the user.
-        public bool Busy { get { return IsActive || voice.Recording || agent.Pending != null; } }
+        // True while hiding the box would interrupt the user: half-written text, a voice note or a question.
+        public bool Busy
+        {
+            get { return voice.Recording || voice.Transcribing || agent.Pending != null || (IsActive && input.Text.Trim() != ""); }
+        }
 
         public PromptPanel(Voice v, Agent a)
         {
@@ -71,7 +74,11 @@ namespace ClaudeBuddy
             input.Padding = new Thickness(6, 7, 6, 7);
             AutomationProperties.SetName(input, "Prompt for Claude");
             input.PreviewKeyDown += OnKey;
-            input.TextChanged += delegate { Refresh(); };
+            input.TextChanged += delegate
+            {
+                if (input.Text != "") agent.Warm();
+                Refresh();
+            };
 
             placeholder.Text = "Ask me to do something";
             placeholder.Foreground = Muted;
@@ -280,6 +287,7 @@ namespace ClaudeBuddy
             {
                 string problem = voice.Start();
                 if (problem != null) { Refresh(); note.Text = problem; return; }
+                agent.Warm();
                 recordingSince = DateTime.Now;
                 recordingTimer.Start();
                 Refresh();

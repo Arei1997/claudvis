@@ -8,7 +8,7 @@ A small pixel robot that lives on your Windows desktop. It shows what your Claud
 
 - **Shows your sessions.** It types on a laptop while a session is working, waves when one needs you, celebrates when one finishes and falls asleep when things are quiet.
 - **Click it** to jump to the active session in the desktop app, VS Code or a terminal.
-- **Hover over it** to type a request or record a voice note.
+- **Hover over it** to type a request or record a voice note. The box appears straight away and goes when you move off it, unless you have half-written text, a recording or a question open.
 - **Say "Hey Claude"** followed by a request, such as "open the calculator".
 - **Drag it** anywhere. Right-click for size, startup, listening and quit.
 
@@ -58,9 +58,10 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 
 ## Safety and privacy
 
-- Opening installed apps, games and websites happens straight away. Uninstalling, changing files and other commands that could change the PC need a click on the robot. A spoken "yes" is never accepted.
+- Opening installed apps, games and websites happens straight away. So do commands that only look things up, such as `ipconfig` or listing a folder.
+- Everything else needs a click on the robot: uninstalling, reading or changing files, and any command it doesn't recognise as a plain lookup. A spoken "yes" is never accepted.
 - Apps can only be opened or uninstalled if Windows lists them as installed.
-- Speech is recognised on your PC. Always-on audio stays in memory; voice notes are deleted once they've been turned into text. The text of a request is sent to Claude.
+- Speech is recognised on your PC. Always-on audio stays in memory; voice notes are deleted once they've been turned into text. The text of a request is sent to Claude, except for "open" requests that clearly name one installed app.
 - `listen.log` records when the wake word was heard, never what was said.
 
 ## How it fits together
@@ -71,6 +72,7 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 | `src/Robot.cs` | Draws each frame of the robot |
 | `src/PromptPanel.cs` | The hover box and approval buttons |
 | `src/Agent.cs` | Runs requests and passes permission questions to the user |
+| `src/LookOnly.cs` | Decides which commands only look things up; checked by `tests/look-only.ps1` |
 | `src/Pc.cs` | Finds, opens and uninstalls apps, served as MCP tools |
 | `src/Sessions.cs`, `src/Links.cs` | Read session status and jump to a session |
 | `src/WakeWord.cs`, `src/listen.py` | Microphone and wake word |

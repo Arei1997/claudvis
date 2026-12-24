@@ -29,7 +29,42 @@ namespace ClaudeBuddy
                 apps.Add(new App { Name = item.Name, Id = item.Path });
             foreach (App game in SteamGames())
                 if (!apps.Any(a => a.Id == game.Id)) apps.Add(game);
-            return apps.OrderBy(a => a.Name).ToList();
+            // Start menu links to uninstallers look like apps, but removing things goes through Uninstall, which asks first.
+            return apps.Where(a => !Regex.IsMatch(a.Name, @"^(uninstall|remove)\b", RegexOptions.IgnoreCase)).OrderBy(a => a.Name).ToList();
+        }
+
+        // The app named in a request such as "open Steam", or null unless it's clearly one app.
+        public static App Named(string request, List<App> apps)
+        {
+            Match m = OpenRequest.Match(request);
+            if (!m.Success) return null;
+            string[] wanted = Words(m.Groups[1].Value);
+            if (wanted.Length == 0) return null;
+            App exact = apps.FirstOrDefault(a => string.Concat(Words(a.Name)) == string.Concat(wanted));
+            if (exact != null) return exact;
+            // One word short is fine: "chrome" for Google Chrome, "slay the spire" for Slay the Spire 2.
+            var near = apps.Where(a => Words(a.Name).Length == wanted.Length + 1 && !wanted.Except(Words(a.Name)).Any()).ToList();
+            // So is one misheard word in a longer name: "sleigh the spire 2".
+            if (near.Count == 0 && wanted.Length > 2)
+                near = apps.Where(a => Words(a.Name).Length == wanted.Length && Words(a.Name).Zip(wanted, (x, y) => x == y).Count(same => !same) == 1).ToList();
+            return near.Count == 1 ? near[0] : null;
+        }
+
+        public static readonly Regex OpenRequest = new Regex(
+            @"^\W*(?:please |can you |could you )*(?:open|launch|start|play|load)(?: up)? (?:the |my )?(.+?)(?: app| game)?(?: for me)?(?:,? please)?\W*$", RegexOptions.IgnoreCase);
+
+        static readonly string[] Digits = { "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine" };
+
+        static string[] Words(string name)
+        {
+            string[] words = Regex.Matches(name.ToLowerInvariant(), @"[\p{L}\p{N}]+").Cast<Match>().Select(m => m.Value).ToArray();
+            for (int i = 0; i < words.Length; i++)
+            {
+                int digit = Array.IndexOf(Digits, words[i]);
+                if (digit >= 0) words[i] = digit.ToString();
+                else if (i > 0 && i == words.Length - 1 && (words[i] == "too" || words[i] == "to")) words[i] = "2"; // How a spoken "2" is often written down.
+            }
+            return words;
         }
 
         static IEnumerable<App> SteamGames()
@@ -92,10 +127,16 @@ namespace ClaudeBuddy
         {
             App app = Openable().FirstOrDefault(a => a.Id == id);
             if (app == null) throw new ArgumentException("No installed app has that open id. Use find_apps first.");
+            Start(app);
+            return "Asked Windows to open " + app.Name + ".";
+        }
+
+        public static void Start(App app)
+        {
+            string id = app.Id;
             // Explorer starts it, so the app belongs to Windows and stays open when the robot quits.
             if (Regex.IsMatch(id, "^[a-z][a-z0-9+.-]+://", RegexOptions.IgnoreCase)) Process.Start(new ProcessStartInfo(id) { UseShellExecute = true });
             else Process.Start("explorer.exe", "\"shell:AppsFolder\\" + id + "\"");
-            return "Asked Windows to open " + app.Name + ".";
         }
 
         public static App FindRemovable(string id)

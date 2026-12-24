@@ -5,6 +5,8 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Threading;
 
@@ -25,6 +27,7 @@ namespace ClaudeBuddy
             "You are Claude, living as a small desktop robot on the user's Windows PC. Carry out what they ask on this PC. "
             + "For apps and games always use find_apps first, then open_app or uninstall_app; use open_website for web pages. "
             + "Use PowerShell only for what those tools cannot do, and keep commands short and easy to read. "
+            + "To look something up, use one plain pipeline of Get- cmdlets or tools like ipconfig, with no .NET calls except [math]::Round: those run straight away, anything else interrupts the user with a question. "
             + "The app shows the user an approval button for anything that changes the PC, so do not ask for confirmation yourself; just make the call. "
             + "If they decline, stop and do not try another way. "
             + "Requests may be spoken and misheard: match names sensibly (for example 'slay this fire' is Slay the Spire), but if it is unclear which app they want to uninstall or which files to change, ask instead of guessing. "
@@ -38,6 +41,8 @@ namespace ClaudeBuddy
         readonly DispatcherTimer stopping = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         Process process;
         bool stopped;
+        Task<List<App>> apps;
+        string opened; // An app the robot opened by itself, so Claude knows about it if the next request is "close it".
 
         public bool Running { get; private set; }
         public Approval Pending { get; private set; }
@@ -73,10 +78,23 @@ namespace ClaudeBuddy
             Running = true;
             stopped = false;
             Status = "Thinking…";
+            string message = task;
+            if (Pc.OpenRequest.IsMatch(task))
+            {
+                if (apps == null) apps = LoadApps();
+                List<App> found = apps.Result;
+                apps = null;
+                App app = Pc.Named(task, found);
+                if (app != null) { Open(app); return; }
+                message += "\n\n[Added by the robot: everything that can be opened, as name | open id. Use this instead of find_apps.]\n"
+                    + string.Join("\n", found.Select(a => a.Name + " | " + a.Id));
+            }
+            if (opened != null) message = "[Added by the robot: it just opened " + opened + " for the user.]\n\n" + message;
+            opened = null;
             try
             {
                 Begin();
-                Send(new { type = "user", message = new { role = "user", content = task } });
+                Send(new { type = "user", message = new { role = "user", content = message } });
             }
             catch (Exception)
             {
@@ -85,6 +103,36 @@ namespace ClaudeBuddy
                 return;
             }
             Raise();
+        }
+
+        // Gets ready while the user is still talking or typing.
+        public void Warm()
+        {
+            if (Running) return;
+            if (apps == null) apps = LoadApps();
+            try { Begin(); }
+            catch (Exception) { } // Run tries again and tells the user.
+        }
+
+        static Task<List<App>> LoadApps()
+        {
+            var done = new TaskCompletionSource<List<App>>();
+            var t = new Thread(() =>
+            {
+                try { done.SetResult(Pc.Openable()); }
+                catch (Exception) { done.SetResult(new List<App>()); } // Claude can still look with find_apps.
+            }) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.STA); // Windows' app list needs it.
+            t.Start();
+            return done.Task;
+        }
+
+        void Open(App app)
+        {
+            try { Pc.Start(app); }
+            catch (System.ComponentModel.Win32Exception) { Finish("I couldn't open " + app.Name + "."); return; }
+            opened = app.Name;
+            Finish("Opening " + app.Name + ".");
         }
 
         public void Answer(bool yes)
@@ -182,6 +230,7 @@ namespace ClaudeBuddy
                     a.Yes = "Yes, uninstall";
                     break;
                 case "PowerShell":
+                    if (LookOnly.Allows(Text(input, "command")) && !input.ContainsValue(true)) { Allow(id, input); return; }
                     a.Title = "Run this on your PC?";
                     a.Detail = Text(input, "description");
                     a.Code = Text(input, "command");
@@ -199,6 +248,9 @@ namespace ClaudeBuddy
                     a.Code = "Replace:\n" + Text(input, "old_string") + "\n\nWith:\n" + Text(input, "new_string");
                     a.Yes = "Yes, change it";
                     break;
+                case "Glob": // Lists file names, never what's in them.
+                    if (LookOnly.IsLocal(Text(input, "path")) && LookOnly.IsLocal(Text(input, "pattern"))) { Allow(id, input); return; }
+                    goto default;
                 default:
                     a.Title = (tool == "Read" || tool == "Glob" || tool == "Grep") ? "Let me look at this?" : "Allow " + tool + "?";
                     a.Code = string.Join("\n", input.Select(p => p.Key + ": " + (p.Value is string ? p.Value : json.Serialize(p.Value))));
@@ -207,6 +259,14 @@ namespace ClaudeBuddy
             }
             Pending = a;
             Status = "Waiting for you";
+            Raise();
+        }
+
+        void Allow(string id, Dictionary<string, object> input)
+        {
+            Reply(id, new { behavior = "allow", updatedInput = input });
+            string what = Text(input, "description");
+            Status = what == "" ? "Looking it up…" : what + "…";
             Raise();
         }
 

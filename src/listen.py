@@ -20,8 +20,9 @@ os.environ["KMP_BLOCKTIME"] = "0"  # Let worker threads sleep between checks ins
 os.environ["OMP_WAIT_POLICY"] = "PASSIVE"
 
 RATE = 16000
-CHUNK = 4096  # About a quarter of a second.
-PAUSE = 1.0  # Silence that ends a command.
+CHUNK = 2048  # About an eighth of a second.
+PAUSE = 0.8  # Silence that ends a command.
+DRAFT = 0.35  # Silence after which it is written down, so the words are ready if nothing more is said.
 LONGEST = 14.0
 FOLLOW_UP = 8.0
 CHECK_EVERY = 1.4
@@ -71,6 +72,7 @@ class Listener:
         self.began = self.last_voice = self.next_check = 0.0
         self.woke = None
         self.await_until = self.done_at = 0.0
+        self.draft = None  # (words, the end of the speech they cover)
 
     def clip(self, start):
         """Audio from `start` until now, without low rumble and brought up to a normal volume."""
@@ -102,10 +104,10 @@ class Listener:
         self.audio = np.concatenate([self.audio, x])[-int((LONGEST + 6) * RATE):]
         self.now += len(x) / RATE
 
-        recent = self.clip(self.now - CHUNK * 4 / RATE)
-        if len(recent) >= CHUNK:
+        recent = self.clip(self.now - 1.0)
+        if len(recent) >= 4096:
             recent = recent[len(recent) % 512:]
-            if float(self.vad(recent).reshape(-1)[-8:].max()) > 0.5:
+            if float(self.vad(recent).reshape(-1)[-CHUNK // 512:].max()) > 0.5:
                 self.last_voice = self.now
                 if not self.speaking:
                     self.speaking = True
@@ -114,20 +116,23 @@ class Listener:
 
         if self.speaking:
             quiet = self.now - self.last_voice >= PAUSE
+            resting = self.now - self.last_voice >= DRAFT
             awaiting = self.await_until > 0
             if self.woke is not None:
                 if quiet or self.now - self.woke > LONGEST:
                     self.finish_command()
+                elif resting:
+                    self.drafted(self.read_command)
             elif awaiting:
                 if quiet or self.now - self.began > LONGEST:
-                    text = self.write_down(self.clip(self.began), 5)
-                    said = after_wake(text)
-                    said = text if said is None else said
+                    said = self.drafted(self.read_follow_up)
                     if not FILLER.match(said):  # A cough or a mumble doesn't use up the turn.
                         self.await_until = 0.0
                         say(command=said)
                     self.done_at = self.now
                     self.speaking = False
+                elif resting:
+                    self.drafted(self.read_follow_up)
             elif quiet or self.now >= self.next_check:
                 self.next_check = self.now + (CHECK_EVERY if self.now - self.began < 10 else CHECK_CHATTER)
                 start = max(self.began, self.now - 4.0)
@@ -141,12 +146,28 @@ class Listener:
         elif self.await_until and self.now > self.await_until:
             self.await_until = 0.0
 
-    def finish_command(self):
+    def drafted(self, read):
+        """What `read` makes of the speech so far, worked out once unless more is said."""
+        if self.draft is None or self.draft[1] != self.last_voice:
+            self.draft = (read(), self.last_voice)
+        return self.draft[0]
+
+    def read_follow_up(self):
+        text = self.write_down(self.clip(self.began), 5)
+        said = after_wake(text)
+        return text if said is None else said
+
+    def read_command(self):
         # Other talk just before the name can drown it out, so start a little later if it isn't found.
         for skip, beam in ((0, 5), (0, 1), (1, 5), (2, 5), (2.6, 5)):
             said = after_wake(self.write_down(self.clip(self.woke + skip), beam))
             if said is not None:
                 break
+        return said
+
+    def finish_command(self):
+        said = self.drafted(self.read_command)
+        self.draft = None
         self.woke = None
         self.done_at = self.now
         self.speaking = False
