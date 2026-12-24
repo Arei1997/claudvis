@@ -1,0 +1,227 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+namespace ClaudeBuddy
+{
+    public class App
+    {
+        public string Name, Id, Command;
+    }
+
+    // What the robot can do on this PC. Every id is checked against what Windows says is installed,
+    // so a made-up id can't start or remove anything.
+    public static class Pc
+    {
+        const string UninstallKey = @"Microsoft\Windows\CurrentVersion\Uninstall";
+
+        public static List<App> Openable()
+        {
+            var apps = new List<App>();
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+            foreach (dynamic item in shell.NameSpace("shell:AppsFolder").Items())
+                apps.Add(new App { Name = item.Name, Id = item.Path });
+            foreach (App game in SteamGames())
+                if (!apps.Any(a => a.Id == game.Id)) apps.Add(game);
+            return apps.OrderBy(a => a.Name).ToList();
+        }
+
+        static IEnumerable<App> SteamGames()
+        {
+            string steam = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
+            string index = steam == null ? "" : Path.Combine(steam, "steamapps", "libraryfolders.vdf");
+            if (!File.Exists(index)) yield break;
+            foreach (Match lib in Regex.Matches(File.ReadAllText(index), "\"path\"\\s+\"([^\"]+)\""))
+            {
+                string dir = Path.Combine(lib.Groups[1].Value.Replace("\\\\", "\\"), "steamapps");
+                if (!Directory.Exists(dir)) continue;
+                foreach (string file in Directory.GetFiles(dir, "appmanifest_*.acf"))
+                {
+                    string text = File.ReadAllText(file);
+                    Match id = Regex.Match(text, "\"appid\"\\s+\"(\\d+)\""), name = Regex.Match(text, "\"name\"\\s+\"([^\"]+)\"");
+                    if (id.Success && name.Success && !name.Groups[1].Value.StartsWith("Steamworks"))
+                        yield return new App { Name = name.Groups[1].Value, Id = "steam://rungameid/" + id.Groups[1].Value };
+                }
+            }
+        }
+
+        public static List<App> Removable()
+        {
+            var apps = new List<App>();
+            AddRemovable(apps, "machine", Registry.LocalMachine, @"SOFTWARE\" + UninstallKey);
+            AddRemovable(apps, "machine32", Registry.LocalMachine, @"SOFTWARE\WOW6432Node\" + UninstallKey);
+            AddRemovable(apps, "user", Registry.CurrentUser, @"SOFTWARE\" + UninstallKey);
+            return apps.OrderBy(a => a.Name).ToList();
+        }
+
+        static void AddRemovable(List<App> apps, string prefix, RegistryKey hive, string path)
+        {
+            using (RegistryKey root = hive.OpenSubKey(path))
+            {
+                if (root == null) return;
+                foreach (string key in root.GetSubKeyNames())
+                    using (RegistryKey k = root.OpenSubKey(key))
+                    {
+                        string name = k.GetValue("DisplayName") as string, command = k.GetValue("UninstallString") as string;
+                        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(command)) continue;
+                        if (Convert.ToString(k.GetValue("SystemComponent")) == "1") continue;
+                        apps.Add(new App { Name = name.Trim(), Id = prefix + ":" + key, Command = command });
+                    }
+            }
+        }
+
+        public static string Find(string query)
+        {
+            string[] words = (query ?? "").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            Func<App, bool> match = a => words.All(w => a.Name.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0);
+            var text = new StringBuilder();
+            text.AppendLine("Can be opened (name | open id):");
+            foreach (App a in Openable().Where(match)) text.AppendLine(a.Name + " | " + a.Id);
+            text.AppendLine().AppendLine("Can be uninstalled (name | uninstall id):");
+            foreach (App a in Removable().Where(match)) text.AppendLine(a.Name + " | " + a.Id);
+            return text.ToString();
+        }
+
+        public static string Open(string id)
+        {
+            App app = Openable().FirstOrDefault(a => a.Id == id);
+            if (app == null) throw new ArgumentException("No installed app has that open id. Use find_apps first.");
+            // Explorer starts it, so the app belongs to Windows and stays open when the robot quits.
+            if (Regex.IsMatch(id, "^[a-z][a-z0-9+.-]+://", RegexOptions.IgnoreCase)) Process.Start(new ProcessStartInfo(id) { UseShellExecute = true });
+            else Process.Start("explorer.exe", "\"shell:AppsFolder\\" + id + "\"");
+            return "Asked Windows to open " + app.Name + ".";
+        }
+
+        public static App FindRemovable(string id)
+        {
+            return Removable().FirstOrDefault(a => a.Id == id);
+        }
+
+        public static string Uninstall(string id)
+        {
+            App app = FindRemovable(id);
+            if (app == null) throw new ArgumentException("No installed app has that uninstall id. Use find_apps first.");
+            string file, args;
+            SplitCommand(app.Command, out file, out args);
+            Process.Start(new ProcessStartInfo(file, args) { UseShellExecute = true });
+            return "Started the uninstaller for " + app.Name + ". It may still need the user to finish it in its own window, so don't say it's gone yet.";
+        }
+
+        // Uninstall commands come as "C:\a b\x.exe" /args, C:\a b\x.exe /args, or MsiExec.exe /I{GUID}.
+        public static void SplitCommand(string command, out string file, out string args)
+        {
+            command = Environment.ExpandEnvironmentVariables(command.Trim());
+            Match m = Regex.Match(command, "^\"([^\"]+)\"\\s*(.*)$", RegexOptions.Singleline);
+            if (!m.Success) m = Regex.Match(command, "^(.+?\\.(?:exe|cmd|bat))(?:\\s+(.*))?$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!m.Success) m = Regex.Match(command, "^(\\S+)\\s*(.*)$", RegexOptions.Singleline);
+            file = m.Groups[1].Value;
+            args = m.Groups[2].Value;
+            // Some installers register "/I" (change), which wouldn't remove anything.
+            if (Path.GetFileNameWithoutExtension(file).Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+                args = Regex.Replace(args, "/I(?=\\s*\\{)", "/X", RegexOptions.IgnoreCase);
+        }
+
+        public static string OpenWebsite(string url)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u) || (u.Scheme != "https" && u.Scheme != "http"))
+                throw new ArgumentException("Only http and https addresses can be opened.");
+            Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+            return "Opened " + u.Host + ".";
+        }
+    }
+
+    // A small MCP server on stdin/stdout: this is how Claude reaches the actions above.
+    public static class PcServer
+    {
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        public static void Run()
+        {
+            var utf8 = new UTF8Encoding(false);
+            var input = new StreamReader(Console.OpenStandardInput(), utf8);
+            var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true, NewLine = "\n" };
+            string line;
+            while ((line = input.ReadLine()) != null)
+            {
+                if (line.Trim() == "") continue;
+                var request = Json.Deserialize<Dictionary<string, object>>(line.TrimStart('\uFEFF'));
+                object id;
+                if (!request.TryGetValue("id", out id)) continue; // Notifications need no answer.
+                var reply = new Dictionary<string, object> { { "jsonrpc", "2.0" }, { "id", id } };
+                object result = Handle((string)request["method"], request.ContainsKey("params") ? request["params"] as Dictionary<string, object> : null);
+                if (result != null) reply["result"] = result;
+                else reply["error"] = new { code = -32601, message = "Method not found" };
+                output.WriteLine(Json.Serialize(reply));
+            }
+        }
+
+        static object Handle(string method, Dictionary<string, object> p)
+        {
+            switch (method)
+            {
+                case "initialize":
+                    return new
+                    {
+                        protocolVersion = p != null && p.ContainsKey("protocolVersion") ? p["protocolVersion"] : "2025-06-18",
+                        capabilities = new { tools = new { } },
+                        serverInfo = new { name = "pc", version = "1.0" }
+                    };
+                case "ping": return new { };
+                case "tools/list":
+                    return new
+                    {
+                        tools = new object[]
+                        {
+                            Tool("find_apps", "Look up installed apps and games by name. Returns the ids the other tools need. An empty query lists everything.", "query", "Words from the app's name"),
+                            Tool("open_app", "Open an installed app or game.", "id", "The open id from find_apps"),
+                            Tool("uninstall_app", "Start an installed app's own uninstaller. The user is asked to approve first.", "id", "The uninstall id from find_apps"),
+                            Tool("open_website", "Open a web address in the user's browser.", "url", "A full http or https address")
+                        }
+                    };
+                case "tools/call":
+                    try { return Text(Call((string)p["name"], (Dictionary<string, object>)p["arguments"]), false); }
+                    catch (Exception e) { return Text(e.Message, true); }
+                default: return null;
+            }
+        }
+
+        static string Call(string tool, Dictionary<string, object> a)
+        {
+            switch (tool)
+            {
+                case "find_apps": return Pc.Find(a.ContainsKey("query") ? (string)a["query"] : "");
+                case "open_app": return Pc.Open((string)a["id"]);
+                case "uninstall_app": return Pc.Uninstall((string)a["id"]);
+                case "open_website": return Pc.OpenWebsite((string)a["url"]);
+                default: throw new ArgumentException("Unknown tool " + tool);
+            }
+        }
+
+        static object Text(string text, bool error)
+        {
+            return new { content = new[] { new { type = "text", text = text } }, isError = error };
+        }
+
+        static object Tool(string name, string description, string arg, string argDescription)
+        {
+            return new
+            {
+                name = name,
+                description = description,
+                inputSchema = new
+                {
+                    type = "object",
+                    properties = new Dictionary<string, object> { { arg, new { type = "string", description = argDescription } } },
+                    required = new[] { arg }
+                }
+            };
+        }
+    }
+}

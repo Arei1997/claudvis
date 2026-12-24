@@ -1,0 +1,6 @@
+*.exe
+settings.txt
+listen.log
+tools.json
+workspace/
+__pycache__/
