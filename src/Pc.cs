@@ -213,8 +213,12 @@ namespace ClaudeBuddy
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
 
-        public static void Run()
+        static string privateWords;
+
+        // The words name windows to black out in pictures of the screen; null means the screen is off limits.
+        public static void Run(string screenPrivate)
         {
+            privateWords = screenPrivate;
             var utf8 = new UTF8Encoding(false);
             var input = new StreamReader(Console.OpenStandardInput(), utf8);
             var output = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = true, NewLine = "\n" };
@@ -248,7 +252,26 @@ namespace ClaudeBuddy
                 case "tools/list":
                     return new
                     {
-                        tools = new object[]
+                        tools = (privateWords == null ? new object[0] : new object[]
+                        {
+                            Tool("look_at_screen", "Get a picture of the user's screen as it is now.", "why", "What you're looking for, in a few words"),
+                            new
+                            {
+                                name = "point_at",
+                                description = "Put a ring on the user's screen around something, with a short label. It never clicks.",
+                                inputSchema = new
+                                {
+                                    type = "object",
+                                    properties = new
+                                    {
+                                        x = new { type = "number", description = "Pixels from the left of the latest picture, to the middle of the thing" },
+                                        y = new { type = "number", description = "Pixels from the top of the latest picture" },
+                                        label = new { type = "string", description = "Two to five words, such as Click Export" }
+                                    },
+                                    required = new[] { "x", "y", "label" }
+                                }
+                            }
+                        }).Concat(new object[]
                         {
                             Tool("find_apps", "Look up installed apps and games by name. Returns the ids the other tools need. An empty query lists everything.", "query", "Words from the app's name"),
                             Tool("open_app", "Open an installed app or game.", "id", "The open id from find_apps"),
@@ -257,9 +280,15 @@ namespace ClaudeBuddy
                             Tool("news", "Get today's news headlines, with who published them and when.", "topic", "A subject, or empty for the top stories"),
                             Tool("local_news", "Get headlines from a town, city or area. They aren't in order, so pick the newest and most important.", "place", "Just the name, such as Leeds"),
                             Tool("weather", "Get the weather now and for the next seven days.", "place", "A town or city, such as Leeds")
-                        }
+                        }).ToArray()
                     };
                 case "tools/call":
+                    try
+                    {
+                        if ((string)p["name"] == "look_at_screen" && privateWords != null)
+                            return new { content = new object[] { new { type = "image", data = Eyes.Look(privateWords).Jpeg, mimeType = "image/jpeg" } }, isError = false };
+                    }
+                    catch (Exception e) { return Text("Couldn't see the screen: " + e.Message, true); }
                     try { return Text(Call((string)p["name"], (Dictionary<string, object>)p["arguments"]), false); }
                     catch (Exception e) { return Text(e.Message, true); }
                 default: return null;
@@ -270,6 +299,7 @@ namespace ClaudeBuddy
         {
             switch (tool)
             {
+                case "point_at": return "The user can see the ring now."; // The robot itself draws it; see Agent.ShowProgress.
                 case "find_apps": return Pc.Find(a.ContainsKey("query") ? (string)a["query"] : "");
                 case "open_app": return Pc.Open((string)a["id"]);
                 case "uninstall_app": return Pc.Uninstall((string)a["id"]);

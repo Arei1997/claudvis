@@ -44,6 +44,7 @@ namespace ClaudeBuddy
         readonly Agent agent;
         readonly WakeWord wake;
         readonly Speech speech = new Speech();
+        readonly Pointer pointer = new Pointer();
         readonly DispatcherTimer leaving = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
         bool panelMuted; // Set after the panel has done its job, until the cursor leaves the robot.
 
@@ -60,7 +61,7 @@ namespace ClaudeBuddy
         [STAThread]
         static void Main(string[] args)
         {
-            if (args.Length > 0 && args[0] == "--mcp") { PcServer.Run(); return; }
+            if (args.Length > 0 && args[0] == "--mcp") { PcServer.Run(args.Length > 1 && args[1].StartsWith("see:") ? args[1].Substring(4) : null); return; }
             bool first;
             using (var mutex = new Mutex(true, "ClaudeBuddy.SingleInstance", out first))
             {
@@ -101,6 +102,8 @@ namespace ClaudeBuddy
             agent.Changed += OnAgentChanged;
             agent.Finished += OnTaskDone;
             agent.Said += Speak;
+            agent.Pointed += pointer.PointAt;
+            agent.ScreenPrivate = SeeScreen ? PrivateWords : null;
             panel = new PromptPanel(voice, agent);
             panel.TaskGiven += RunTask;
             panel.MuteToggled += delegate { SetListening(!wake.On); };
@@ -153,6 +156,7 @@ namespace ClaudeBuddy
                 wake.Dispose();
                 agent.Dispose();
                 speech.Dispose();
+                pointer.Close();
                 panel.Close();
             };
 
@@ -280,6 +284,7 @@ namespace ClaudeBuddy
             if (agent.Running) return;
             speech.Stop();
             hush = false;
+            pointer.Clear();
             panel.SetTask(text);
             agent.Run(text);
         }
@@ -518,6 +523,12 @@ namespace ClaudeBuddy
                     if (!SpeakAnswers) speech.Stop();
                     Save();
                 });
+                Add(menu, "See my screen when I ask", SeeScreen, delegate
+                {
+                    settings["see"] = SeeScreen ? "0" : "1";
+                    agent.ScreenPrivate = SeeScreen ? PrivateWords : null;
+                    Save();
+                });
                 Add(menu, "Start with Windows", Autostart(), delegate { SetAutostart(!Autostart()); });
                 Add(menu, "Hide during full-screen apps", HideInFullScreen, delegate
                 {
@@ -574,6 +585,18 @@ namespace ClaudeBuddy
         void OnDisplayChanged(object sender, EventArgs e)
         {
             Dispatcher.BeginInvoke(new Action(ClampToScreen));
+        }
+
+        // Off until the user turns it on, because pictures of the screen go to Claude.
+        bool SeeScreen { get { return Number("see", 0) != 0; } }
+
+        string PrivateWords
+        {
+            get
+            {
+                string words;
+                return settings.TryGetValue("private", out words) ? words : "";
+            }
         }
 
         bool SpeakAnswers { get { return Number("speak", 1) != 0; } }
