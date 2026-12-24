@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Media;
 using System.Text.RegularExpressions;
@@ -15,6 +16,8 @@ namespace ClaudeBuddy
     {
         readonly SpeechSynthesizer voice = new SpeechSynthesizer();
         readonly DispatcherTimer ending = new DispatcherTimer();
+        readonly Queue<byte[]> ready = new Queue<byte[]>();
+        Task making = Task.FromResult(0);
         SoundPlayer player;
         int turn;
 
@@ -22,13 +25,18 @@ namespace ClaudeBuddy
 
         public Speech()
         {
-            ending.Tick += delegate { Stop(); };
+            voice.Options.SpeakingRate = 1.15;
+            ending.Tick += delegate { Next(); };
         }
 
-        public async void Say(string text)
+        // Adds to what's being said, so an answer can start before its last sentence is written.
+        public void Add(string text)
         {
-            Stop();
-            int mine = turn;
+            making = Make(text, making, turn);
+        }
+
+        async Task Make(string text, Task before, int mine)
+        {
             try
             {
                 byte[] sound;
@@ -38,14 +46,25 @@ namespace ClaudeBuddy
                     sound = new byte[await Done(reader.LoadAsync((uint)made.Size))];
                     reader.ReadBytes(sound);
                 }
-                if (mine != turn) return; // Something newer was said, or it was stopped, in the meantime.
-                double seconds = (double)sound.Length / BitConverter.ToInt32(sound, 28); // Bytes per second, from the WAV header.
-                player = new SoundPlayer(new MemoryStream(sound));
-                player.Play();
-                ending.Interval = TimeSpan.FromSeconds(seconds + 0.2);
-                ending.Start();
+                await before; // Keeps the sentences in order.
+                if (mine != turn) return; // It was stopped in the meantime.
+                ready.Enqueue(sound);
+                if (player == null) Next();
             }
-            catch (Exception) { Stop(); } // No voice or speakers: the answer is still in the bubble.
+            catch (Exception) { } // No voice or speakers: the answer is still in the bubble.
+        }
+
+        void Next()
+        {
+            ending.Stop();
+            if (player != null) player.Dispose();
+            player = null;
+            if (ready.Count == 0) return;
+            byte[] sound = ready.Dequeue();
+            player = new SoundPlayer(new MemoryStream(sound));
+            player.Play();
+            ending.Interval = TimeSpan.FromSeconds((double)sound.Length / BitConverter.ToInt32(sound, 28) + 0.05); // Bytes per second, from the WAV header.
+            ending.Start();
         }
 
         // The usual way to await Windows' own operations needs files that only come with the Windows SDK.
@@ -63,6 +82,7 @@ namespace ClaudeBuddy
         public void Stop()
         {
             turn++;
+            ready.Clear();
             ending.Stop();
             if (player == null) return;
             player.Stop();

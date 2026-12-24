@@ -255,7 +255,8 @@ namespace ClaudeBuddy
                             Tool("uninstall_app", "Start an installed app's own uninstaller. The user is asked to approve first.", "id", "The uninstall id from find_apps"),
                             Tool("open_website", "Open a web address in the user's browser.", "url", "A full http or https address"),
                             Tool("news", "Get today's news headlines, with who published them and when.", "topic", "A subject, or empty for the top stories"),
-                            Tool("local_news", "Get headlines from a town, city or area. They aren't in order, so pick the newest and most important.", "place", "Just the name, such as Leeds")
+                            Tool("local_news", "Get headlines from a town, city or area. They aren't in order, so pick the newest and most important.", "place", "Just the name, such as Leeds"),
+                            Tool("weather", "Get the weather now and for the next seven days.", "place", "A town or city, such as Leeds")
                         }
                     };
                 case "tools/call":
@@ -274,6 +275,9 @@ namespace ClaudeBuddy
                 case "uninstall_app": return Pc.Uninstall((string)a["id"]);
                 case "open_website": return Pc.OpenWebsite((string)a["url"]);
                 case "news": return Pc.News(a.ContainsKey("topic") ? ((string)a["topic"]).Trim() : "");
+                case "weather":
+                    string forecast = Ahead.Forecast(((string)a["place"]).Trim());
+                    return forecast == "" ? "No place with that name." : forecast;
                 case "local_news": return Pc.LocalNews(((string)a["place"]).Trim());
                 default: throw new ArgumentException("Unknown tool " + tool);
             }

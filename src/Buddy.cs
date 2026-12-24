@@ -51,6 +51,7 @@ namespace ClaudeBuddy
         Mood mood = Mood.Idle;
         double moodStart, lastActive, doneUntil, bubbleUntil, nextPoll;
         bool pressed, held, needsYouShown, firstPoll = true;
+        bool hush; // The user cut the talking short, so the rest of that answer stays unsaid.
         int clicks;
         POINT grabbed;
         Point grabbedAt;
@@ -99,6 +100,7 @@ namespace ClaudeBuddy
             agent = new Agent(claude ?? Agent.FindClaude(), ExePath);
             agent.Changed += OnAgentChanged;
             agent.Finished += OnTaskDone;
+            agent.Said += Speak;
             panel = new PromptPanel(voice, agent);
             panel.TaskGiven += RunTask;
             panel.MuteToggled += delegate { SetListening(!wake.On); };
@@ -277,6 +279,7 @@ namespace ClaudeBuddy
         {
             if (agent.Running) return;
             speech.Stop();
+            hush = false;
             panel.SetTask(text);
             agent.Run(text);
         }
@@ -287,7 +290,12 @@ namespace ClaudeBuddy
             if (agent.Pending == null || panel.IsVisible) return;
             Visibility = Visibility.Visible;
             ShowPanel();
-            if (SpeakAnswers) speech.Say(agent.Pending.Title);
+            Speak(agent.Pending.Title);
+        }
+
+        void Speak(string text)
+        {
+            if (SpeakAnswers && !hush) speech.Add(text);
         }
 
         void OnTaskDone(string text)
@@ -295,7 +303,6 @@ namespace ClaudeBuddy
             FollowHover(); // Closes a box nobody is pointing at, so the answer shows in a bubble instead.
             doneUntil = Now + 4;
             Say(Cut(text, 700), Math.Max(10, text.Length / 12.0)); // Long enough to be read out.
-            if (SpeakAnswers && text != "Stopped.") speech.Say(text);
         }
 
         // Reacts as soon as the name is heard, while the command is still being spoken.
@@ -304,12 +311,14 @@ namespace ClaudeBuddy
             lastActive = Now;
             agent.Warm();
             speech.Stop();
+            hush = true;
             if (!voice.Recording) Say("Listening…", LongestCommand);
         }
 
         void OnHeard(string command)
         {
             bubble.IsOpen = false;
+            hush = command == ""; // After a bare "Hey Claude" the user is about to speak.
             if (command == null || voice.Recording) return;
             if (command == "") Say("Yes? I'm listening.", 8);
             else if (Regex.IsMatch(command, @"^(stop|cancel|never ?mind|be quiet|quiet|shush)\W*$", RegexOptions.IgnoreCase)) agent.Stop(); // The talking already stopped at "Hey Claude".
@@ -413,6 +422,7 @@ namespace ClaudeBuddy
             if (speech.Speaking)
             {
                 speech.Stop();
+                hush = true;
                 bubble.IsOpen = false;
             }
             else if (clicks == 1) GoToCurrent(); // The second half of a double-click does nothing more.

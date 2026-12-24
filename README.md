@@ -63,9 +63,9 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 - Opening installed apps, games and websites happens straight away. So do commands that only look things up, such as `ipconfig` or listing a folder.
 - Everything else needs a click on the robot: uninstalling, reading or changing files, and any command it doesn't recognise as a plain lookup. A spoken "yes" is never accepted.
 - Apps can only be opened or uninstalled if Windows lists them as installed.
-- Speech is recognised on your PC. Always-on audio stays in memory; voice notes are deleted once they've been turned into text. The text of a request is sent to Claude, except for "open" requests that clearly name one installed app.
+- Speech is recognised on your PC. Always-on audio stays in memory; voice notes are deleted once they've been turned into text. The text of a request is sent to Claude, except for "open" requests that clearly name one installed app. The time, memory and disk space, how long the PC has been on and its local IP address go with it, so questions about them are answered faster.
 - Web pages can contain planted instructions, so once a request has used the web, commands on the PC need a click for the rest of that request, even lookups.
-- Answers are spoken by Windows' own voice, on your PC. Headlines come from Google News, which sees the place or subject asked about.
+- Answers are spoken by Windows' own voice, on your PC. Headlines come from Google News and forecasts from [Open-Meteo](https://open-meteo.com), which see the place or subject asked about.
 - `listen.log` records when the wake word was heard, never what was said.
 
 ## How it fits together
@@ -76,6 +76,7 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 | `src/Robot.cs` | Draws each frame of the robot |
 | `src/PromptPanel.cs` | The hover box and approval buttons |
 | `src/Agent.cs` | Runs requests and passes permission questions to the user |
+| `src/Ahead.cs` | Looks up news, weather and PC facts before Claude has to ask |
 | `src/LookOnly.cs` | Decides which commands only look things up; checked by `tests/look-only.ps1` |
 | `src/Pc.cs` | Finds, opens and uninstalls apps and fetches headlines, served as MCP tools |
 | `src/Sessions.cs`, `src/Links.cs` | Read session status and jump to a session |
