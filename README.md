@@ -9,7 +9,8 @@ A small pixel robot that lives on your Windows desktop. It shows what your Claud
 - **Shows your sessions.** It types on a laptop while a session is working, waves when one needs you, celebrates when one finishes and falls asleep when things are quiet.
 - **Click it** to jump to the active session in the desktop app, VS Code or a terminal.
 - **Hover over it** to type a request or record a voice note. The box appears straight away and goes when you move off it, unless you have half-written text, a recording or a question open.
-- **Say "Hey Claude"** followed by a request, such as "open the calculator".
+- **Say "Hey Claude"** followed by a request, such as "open the calculator" or "what's the news in Leeds?". It can search the web and speaks its answers out loud.
+- **To stop it talking**, click it or say "Hey Claude, stop". Untick **Speak answers** in the right-click menu to keep it quiet.
 - **Drag it** anywhere. Right-click for size, startup, listening and quit.
 
 ## Requirements
@@ -53,6 +54,7 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 | `whisperPython` | Python that has faster-whisper installed |
 | `claudePath` | `claude.exe`, if it isn't found automatically |
 | `listen` | `1` to listen for "Hey Claude", `0` to stay muted |
+| `speak` | `1` to speak answers, `0` for text only |
 | `size` | `1`, `2` or `3` |
 | `hideFullScreen` | `1` to hide during full-screen apps |
 
@@ -62,6 +64,8 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 - Everything else needs a click on the robot: uninstalling, reading or changing files, and any command it doesn't recognise as a plain lookup. A spoken "yes" is never accepted.
 - Apps can only be opened or uninstalled if Windows lists them as installed.
 - Speech is recognised on your PC. Always-on audio stays in memory; voice notes are deleted once they've been turned into text. The text of a request is sent to Claude, except for "open" requests that clearly name one installed app.
+- Web pages can contain planted instructions, so once a request has used the web, commands on the PC need a click for the rest of that request, even lookups.
+- Answers are spoken by Windows' own voice, on your PC. Headlines come from Google News, which sees the place or subject asked about.
 - `listen.log` records when the wake word was heard, never what was said.
 
 ## How it fits together
@@ -73,8 +77,9 @@ On first run it adds itself to Windows startup and, once voice is set up, listen
 | `src/PromptPanel.cs` | The hover box and approval buttons |
 | `src/Agent.cs` | Runs requests and passes permission questions to the user |
 | `src/LookOnly.cs` | Decides which commands only look things up; checked by `tests/look-only.ps1` |
-| `src/Pc.cs` | Finds, opens and uninstalls apps, served as MCP tools |
+| `src/Pc.cs` | Finds, opens and uninstalls apps and fetches headlines, served as MCP tools |
 | `src/Sessions.cs`, `src/Links.cs` | Read session status and jump to a session |
 | `src/WakeWord.cs`, `src/listen.py` | Microphone and wake word |
 | `src/Voice.cs`, `src/transcribe.py` | Voice notes |
+| `src/Speech.cs` | Speaks answers |
 | `src/Sheet.cs` | Renders every mood to one image, for working on the art |

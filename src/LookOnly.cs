@@ -13,13 +13,13 @@ namespace ClaudeBuddy
         static readonly HashSet<string> Lookups = Names(
             "Get-NetIPAddress Get-NetIPConfiguration Get-NetAdapter Get-NetAdapterStatistics Get-NetConnectionProfile Get-NetRoute"
             + " Get-NetTCPConnection Get-DnsClientServerAddress Get-Volume Get-PSDrive Get-Disk Get-PhysicalDisk Get-Partition"
-            + " Get-Process Get-Service Get-CimInstance Get-ComputerInfo Get-Date Get-TimeZone Get-Culture Get-HotFix Get-Printer"
+            + " Get-Process Get-Service Get-CimInstance Get-ComputerInfo Get-TimeZone Get-Culture Get-HotFix Get-Printer"
             + " Get-PnpDevice Get-AppxPackage Get-StartApps Get-LocalUser Get-ScheduledTask Get-MpComputerStatus Get-Location"
             + " Get-ChildItem Get-Item Test-Path");
 
         static readonly HashSet<string> Shaping = Names(
             "Where-Object Select-Object Sort-Object Measure-Object Group-Object ForEach-Object Format-Table Format-List"
-            + " Out-String ConvertTo-Json Write-Output");
+            + " Out-String ConvertTo-Json Write-Output Get-Date");
 
         static readonly Dictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -34,7 +34,7 @@ namespace ClaudeBuddy
         static readonly Dictionary<string, string> Tools = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "ipconfig", "(/all)?" }, { "hostname", "" }, { "whoami", "(/(user|groups|priv|all))?" }, { "systeminfo", "" }, { "getmac", "" },
-            { "tasklist", "(/(v|svc))?" }, { "netstat", @"(-[abfnoqrs]+( |$))*" }, { "arp", "-a" }, { "driverquery", "" },
+            { "tasklist", "(/(v|svc))?" }, { "netstat", @"(-[abfnoqrs]+( |$))*" }, { "arp", "-a" }, { "net", "statistics (workstation|server)" }, { "driverquery", "" },
             { "netsh", "wlan show (interfaces|networks)" }, { "nvidia-smi", "" },
             { "ping", @"(-n [1-9] )?[A-Za-z0-9][A-Za-z0-9.\-]*( -n [1-9])?" },
             { "Test-Connection", @"(-(ComputerName|TargetName) )?[A-Za-z0-9][A-Za-z0-9.\-]*( -Count [1-9])?( -Quiet)?" }

@@ -27,6 +27,8 @@ ipconfig /all | sls -Pattern 'DNS Servers'
 Test-Connection -ComputerName 8.8.8.8 -Count 2
 Test-Connection google.com -Count 1 -Quiet
 $env:COMPUTERNAME
+Get-Date -Format "HH:mm"
+net statistics workstation | Select-String "since"
 [System.Environment]::OSVersion.VersionString
 [datetime]::Now
 "hello"
@@ -100,6 +102,9 @@ netsh wlan show profile name=home key=clear
 ping -t google.com
 netstat 5
 hostname newname
+net user guest /active:yes
+net stop spooler
+net use \\server\share
 tasklist /s server
 #Requires -Modules Evil
 param([ValidateScript({calc})]$x) Get-Date

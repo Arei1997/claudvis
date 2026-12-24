@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using System.Xml.Linq;
 using Microsoft.Win32;
 
 namespace ClaudeBuddy
@@ -168,6 +171,33 @@ namespace ClaudeBuddy
                 args = Regex.Replace(args, "/I(?=\\s*\\{)", "/X", RegexOptions.IgnoreCase);
         }
 
+        // Headlines from Google News. An empty topic gives the top stories.
+        public static string News(string topic)
+        {
+            string found = topic == "" ? Headlines("?", 12) : Headlines("/search?q=" + Uri.EscapeDataString(topic + " when:1d") + "&", 12);
+            if (found == "" && topic != "") found = Headlines("/search?q=" + Uri.EscapeDataString(topic) + "&", 12);
+            return found == "" ? "No headlines found." : found;
+        }
+
+        public static string LocalNews(string place)
+        {
+            string found = Headlines("/headlines/section/geo/" + Uri.EscapeDataString(place) + "?", 25);
+            return found == "" ? "No local news for that name. Try the nearest town or city, or use news." : found;
+        }
+
+        static string Headlines(string feed, int most)
+        {
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            CultureInfo c = CultureInfo.CurrentCulture;
+            string region = new RegionInfo(c.Name).TwoLetterISORegionName;
+            WebRequest request = WebRequest.Create("https://news.google.com/rss" + feed + "hl=" + c.Name + "&gl=" + region + "&ceid=" + region + ":" + c.TwoLetterISOLanguageName);
+            request.Timeout = 6000;
+            using (WebResponse response = request.GetResponse())
+            using (Stream s = response.GetResponseStream())
+                return string.Join("\n", XDocument.Load(s).Descendants("item").Where(i => i.Element("pubDate") != null).Take(most)
+                    .Select(i => (string)i.Element("title") + " (" + (string)i.Element("pubDate") + ")"));
+        }
+
         public static string OpenWebsite(string url)
         {
             Uri u;
@@ -223,7 +253,9 @@ namespace ClaudeBuddy
                             Tool("find_apps", "Look up installed apps and games by name. Returns the ids the other tools need. An empty query lists everything.", "query", "Words from the app's name"),
                             Tool("open_app", "Open an installed app or game.", "id", "The open id from find_apps"),
                             Tool("uninstall_app", "Start an installed app's own uninstaller. The user is asked to approve first.", "id", "The uninstall id from find_apps"),
-                            Tool("open_website", "Open a web address in the user's browser.", "url", "A full http or https address")
+                            Tool("open_website", "Open a web address in the user's browser.", "url", "A full http or https address"),
+                            Tool("news", "Get today's news headlines, with who published them and when.", "topic", "A subject, or empty for the top stories"),
+                            Tool("local_news", "Get headlines from a town, city or area. They aren't in order, so pick the newest and most important.", "place", "Just the name, such as Leeds")
                         }
                     };
                 case "tools/call":
@@ -241,6 +273,8 @@ namespace ClaudeBuddy
                 case "open_app": return Pc.Open((string)a["id"]);
                 case "uninstall_app": return Pc.Uninstall((string)a["id"]);
                 case "open_website": return Pc.OpenWebsite((string)a["url"]);
+                case "news": return Pc.News(a.ContainsKey("topic") ? ((string)a["topic"]).Trim() : "");
+                case "local_news": return Pc.LocalNews(((string)a["place"]).Trim());
                 default: throw new ArgumentException("Unknown tool " + tool);
             }
         }

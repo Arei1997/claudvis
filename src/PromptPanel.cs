@@ -34,7 +34,7 @@ namespace ClaudeBuddy
         public event Action<Session> SessionChosen;
         public event Action<string> TaskGiven, PromptSent;
         public event Action MuteToggled;
-        public event Action Dismissed;
+        public event Action Dismissed, Recording;
 
         // True while hiding the box would interrupt the user: half-written text, a voice note or a question.
         public bool Busy
@@ -285,6 +285,7 @@ namespace ClaudeBuddy
             if (voice.Transcribing) return;
             if (!voice.Recording)
             {
+                if (Recording != null) Recording();
                 string problem = voice.Start();
                 if (problem != null) { Refresh(); note.Text = problem; return; }
                 agent.Warm();

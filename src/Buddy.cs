@@ -43,6 +43,7 @@ namespace ClaudeBuddy
         readonly Voice voice;
         readonly Agent agent;
         readonly WakeWord wake;
+        readonly Speech speech = new Speech();
         readonly DispatcherTimer leaving = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
         bool panelMuted; // Set after the panel has done its job, until the cursor leaves the robot.
 
@@ -106,6 +107,7 @@ namespace ClaudeBuddy
             wake.Heard += OnHeard;
             panel.SessionChosen += GoTo;
             panel.PromptSent += SendPrompt;
+            panel.Recording += speech.Stop;
             panel.Dismissed += delegate { agent.Answer(false); HidePanel(); };
             panel.SizeChanged += delegate { PlacePanel(); };
             panel.IsVisibleChanged += delegate { leaving.IsEnabled = panel.IsVisible; };
@@ -148,6 +150,7 @@ namespace ClaudeBuddy
                 voice.Dispose();
                 wake.Dispose();
                 agent.Dispose();
+                speech.Dispose();
                 panel.Close();
             };
 
@@ -273,22 +276,26 @@ namespace ClaudeBuddy
         void RunTask(string text)
         {
             if (agent.Running) return;
+            speech.Stop();
             panel.SetTask(text);
             agent.Run(text);
         }
 
         void OnAgentChanged()
         {
+            if (agent.Running && agent.Pending == null && agent.Status != "Thinking…") Say(Cut(agent.Status, 120), 30);
             if (agent.Pending == null || panel.IsVisible) return;
             Visibility = Visibility.Visible;
             ShowPanel();
+            if (SpeakAnswers) speech.Say(agent.Pending.Title);
         }
 
         void OnTaskDone(string text)
         {
             FollowHover(); // Closes a box nobody is pointing at, so the answer shows in a bubble instead.
             doneUntil = Now + 4;
-            Say(Cut(text, 240), 10);
+            Say(Cut(text, 700), Math.Max(10, text.Length / 12.0)); // Long enough to be read out.
+            if (SpeakAnswers && text != "Stopped.") speech.Say(text);
         }
 
         // Reacts as soon as the name is heard, while the command is still being spoken.
@@ -296,6 +303,7 @@ namespace ClaudeBuddy
         {
             lastActive = Now;
             agent.Warm();
+            speech.Stop();
             if (!voice.Recording) Say("Listening…", LongestCommand);
         }
 
@@ -304,7 +312,7 @@ namespace ClaudeBuddy
             bubble.IsOpen = false;
             if (command == null || voice.Recording) return;
             if (command == "") Say("Yes? I'm listening.", 8);
-            else if (agent.Running && Regex.IsMatch(command, @"^(stop|cancel|never ?mind)\W*$", RegexOptions.IgnoreCase)) agent.Stop();
+            else if (Regex.IsMatch(command, @"^(stop|cancel|never ?mind|be quiet|quiet|shush)\W*$", RegexOptions.IgnoreCase)) agent.Stop(); // The talking already stopped at "Hey Claude".
             else if (agent.Pending != null) Say("Click Yes or No first.", 5);
             else if (agent.Running) Say("I'm still on the last one. Say \u201CHey Claude, stop\u201D to cancel it.", 6);
             else
@@ -401,7 +409,13 @@ namespace ClaudeBuddy
             if (!pressed) return;
             bool dragged = held;
             ReleaseMouseCapture();
-            if (!dragged && clicks == 1) GoToCurrent(); // The second half of a double-click does nothing more.
+            if (dragged) return;
+            if (speech.Speaking)
+            {
+                speech.Stop();
+                bubble.IsOpen = false;
+            }
+            else if (clicks == 1) GoToCurrent(); // The second half of a double-click does nothing more.
         }
 
         // Also runs if Windows takes the mouse away mid-drag, so the robot can't get stuck to the cursor.
@@ -488,6 +502,12 @@ namespace ClaudeBuddy
                 AddSize(menu, "Large", 3);
                 menu.Items.Add(new Separator());
                 Add(menu, "Listen for \u201CHey Claude\u201D", wake.On, delegate { SetListening(!wake.On); });
+                Add(menu, "Speak answers", SpeakAnswers, delegate
+                {
+                    settings["speak"] = SpeakAnswers ? "0" : "1";
+                    if (!SpeakAnswers) speech.Stop();
+                    Save();
+                });
                 Add(menu, "Start with Windows", Autostart(), delegate { SetAutostart(!Autostart()); });
                 Add(menu, "Hide during full-screen apps", HideInFullScreen, delegate
                 {
@@ -545,6 +565,8 @@ namespace ClaudeBuddy
         {
             Dispatcher.BeginInvoke(new Action(ClampToScreen));
         }
+
+        bool SpeakAnswers { get { return Number("speak", 1) != 0; } }
 
         bool HideInFullScreen { get { return Number("hideFullScreen", 1) != 0; } }
 
